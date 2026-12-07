@@ -110,7 +110,7 @@ class AlarmRingService : Service() {
     private fun buildPlaceholderNotification(): Notification {
         ensureChannel()
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_alarm)
             .setContentTitle("アラーム")
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -141,7 +141,7 @@ class AlarmRingService : Service() {
         )
         val timeText = "%02d:%02d".format(alarm.hour, alarm.minute)
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_alarm)
             .setContentTitle(if (alarm.label.isBlank()) "アラーム" else alarm.label)
             .setContentText(timeText)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
