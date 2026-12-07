@@ -9,11 +9,13 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -31,6 +33,7 @@ import jp.otacon.alarmapp.data.Alarm
 import jp.otacon.alarmapp.ui.AlarmEditScreen
 import jp.otacon.alarmapp.ui.AlarmListScreen
 import jp.otacon.alarmapp.ui.MainViewModel
+import jp.otacon.alarmapp.ui.SettingsScreen
 import jp.otacon.alarmapp.ui.theme.AlarmAppTheme
 
 class MainActivity : ComponentActivity() {
@@ -40,6 +43,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
@@ -60,8 +64,11 @@ class MainActivity : ComponentActivity() {
         val vm: MainViewModel = viewModel()
         var editing by remember { mutableStateOf<Alarm?>(null) }
         var showEdit by remember { mutableStateOf(false) }
+        var showSettings by remember { mutableStateOf(false) }
 
-        if (showEdit) {
+        if (showSettings) {
+            SettingsScreen(viewModel = vm, onBack = { showSettings = false })
+        } else if (showEdit) {
             AlarmEditScreen(
                 initial = editing,
                 viewModel = vm,
@@ -73,38 +80,43 @@ class MainActivity : ComponentActivity() {
                 }
             )
         } else {
-            Column(modifier = Modifier.fillMaxSize()) {
-                if (!vm.canScheduleExact()) {
-                    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(
-                                "正確なアラームの許可がありません。アラームが数分遅れる場合があります。",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Button(onClick = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    startActivity(
-                                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                                            data = Uri.parse("package:$packageName")
-                                        }
-                                    )
-                                }
-                            }) { Text("設定を開く") }
+            AlarmListScreen(
+                viewModel = vm,
+                onAddAlarm = {
+                    editing = null
+                    showEdit = true
+                },
+                onEditAlarm = { alarm ->
+                    editing = alarm
+                    showEdit = true
+                },
+                onOpenSettings = { showSettings = true },
+                banner = {
+                    if (!vm.canScheduleExact()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text(
+                                    "正確なアラームの許可がありません。アラームが数分遅れる場合があります。",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Button(onClick = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                        startActivity(
+                                            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                                data = Uri.parse("package:$packageName")
+                                            }
+                                        )
+                                    }
+                                }) { Text("設定を開く") }
+                            }
                         }
                     }
                 }
-                AlarmListScreen(
-                    viewModel = vm,
-                    onAddAlarm = {
-                        editing = null
-                        showEdit = true
-                    },
-                    onEditAlarm = { alarm ->
-                        editing = alarm
-                        showEdit = true
-                    }
-                )
-            }
+            )
         }
     }
 }

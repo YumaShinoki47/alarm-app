@@ -26,7 +26,9 @@ class AlarmReceiver : BroadcastReceiver() {
             try {
                 val repo = AlarmRepository(context.applicationContext)
                 val alarm = repo.getAlarm(alarmId) ?: return@launch
-                if (!alarm.enabled) return@launch
+                // 単発アラームは鳴動時に OFF になるため、スヌーズ分は enabled を問わず鳴らす
+                // (ユーザーが明示的に OFF/削除した場合は AlarmScheduler.cancel でスヌーズも解除済み)
+                if (!alarm.enabled && !isSnooze) return@launch
 
                 val serviceIntent = Intent(context, AlarmRingService::class.java).apply {
                     putExtra(AlarmRingService.EXTRA_ALARM_ID, alarmId)
@@ -40,8 +42,10 @@ class AlarmReceiver : BroadcastReceiver() {
                         // 繰り返し: 次の曜日分を再登録
                         scheduler.schedule(alarm)
                     } else {
-                        // 単発: 鳴ったら自動で OFF
+                        // 単発: 鳴ったら自動で OFF。時刻変更等の再登録と競合して
+                        // 残った登録があれば解除する (ステータスバーの時計表示も消える)
                         repo.setEnabled(alarmId, false)
+                        scheduler.cancelRegular(alarmId)
                     }
                 }
             } finally {

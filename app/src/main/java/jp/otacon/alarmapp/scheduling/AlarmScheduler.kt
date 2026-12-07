@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import jp.otacon.alarmapp.MainActivity
 import jp.otacon.alarmapp.data.Alarm
 import jp.otacon.alarmapp.receiver.AlarmReceiver
 import java.util.Calendar
@@ -43,7 +44,14 @@ class AlarmScheduler(private val context: Context) {
         val pi = pendingIntent(alarmId, snoozeCount, isSnooze)
         try {
             if (canScheduleExact()) {
-                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
+                // setAlarmClock は目覚まし用途向け: Doze 中でも確実に発火し、ステータスバーに時計アイコンが出る
+                val showIntent = PendingIntent.getActivity(
+                    context, 0,
+                    Intent(context, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(triggerMillis, showIntent), pi)
             } else {
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pi)
             }
@@ -53,8 +61,13 @@ class AlarmScheduler(private val context: Context) {
     }
 
     fun cancel(alarmId: Long) {
-        alarmManager.cancel(pendingIntent(alarmId, 0, false))
+        cancelRegular(alarmId)
         alarmManager.cancel(pendingIntent(alarmId, 0, true))
+    }
+
+    /** 通常分の登録だけを解除する (スヌーズ分は残す) */
+    fun cancelRegular(alarmId: Long) {
+        alarmManager.cancel(pendingIntent(alarmId, 0, false))
     }
 
     private fun pendingIntent(alarmId: Long, snoozeCount: Int, isSnooze: Boolean): PendingIntent {

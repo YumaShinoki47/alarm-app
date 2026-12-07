@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import jp.otacon.alarmapp.data.Alarm
 import jp.otacon.alarmapp.data.AlarmRepository
 import jp.otacon.alarmapp.data.ImportedSound
+import jp.otacon.alarmapp.data.SettingsRepository
 import jp.otacon.alarmapp.data.SoundImporter
 import jp.otacon.alarmapp.scheduling.AlarmScheduler
 import kotlinx.coroutines.flow.SharingStarted
@@ -18,6 +19,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo = AlarmRepository(app.applicationContext)
     private val scheduler = AlarmScheduler(app.applicationContext)
+    private val settings = SettingsRepository(app.applicationContext)
+
+    val themeColor: StateFlow<Int> = settings.themeColorFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsRepository.DEFAULT_THEME_COLOR)
+
+    fun setThemeColor(argb: Int) {
+        viewModelScope.launch { settings.setThemeColor(argb) }
+    }
 
     val alarms: StateFlow<List<Alarm>> = repo.alarmsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())

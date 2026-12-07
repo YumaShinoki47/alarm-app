@@ -10,7 +10,7 @@ Kotlin + Jetpack Compose (Material 3) で作った Android 目覚ましアプリ
 
 ## 機能
 
-- **複数アラーム登録**: 時刻・ラベル・有効/無効トグル。一覧には次回鳴動日時も表示
+- **複数アラーム登録**: 時刻・ラベル・有効/無効トグル。一覧では次に鳴るアラームに「あと◯時間◯分後に鳴ります」を表示
 - **曜日繰り返し**: 月〜日の任意の組み合わせ。空 = 単発 (鳴ったら自動で OFF)
 - **スヌーズ**: 間隔 (1/5/10/15/20/30分) と最大回数 (なし/1/3/5/10回) をアラームごとに設定
 - **音量フェードイン**: OFF / 10秒 / 30秒 / 60秒 / 120秒 から選択
@@ -25,6 +25,8 @@ Kotlin + Jetpack Compose (Material 3) で作った Android 目覚ましアプリ
     「権限切れで鳴らない」問題を回避している
   - 編集画面の音選択リストで試聴 (プレビュー再生) が可能
   - インポート音源は一覧から削除可能。削除した音を使っていたアラームは自動でデフォルト音に戻る
+- **テーマカラー**: ホーム左下の歯車 → 設定 →「テーマカラー変更」で 10 色のパレットから選択。選んだ色は即座にアプリ全体 (鳴動画面含む) に反映され、DataStore に保存される
+- **削除前の確認**: アラーム・インポート音源の削除時は確認ダイアログを表示
 - **鳴動中画面**: フルスクリーンインテントでロック画面上にも表示し、停止 / スヌーズ操作が可能
 - **再起動後も復元**: `BOOT_COMPLETED` (＋アプリ更新・時刻/タイムゾーン変更) で有効なアラームをすべて再登録
 
@@ -64,7 +66,7 @@ DB ライブラリは過剰と判断し、DataStore Preferences に JSON で保�
 | 権限 | 用途 / 扱い |
 |---|---|
 | `USE_EXACT_ALARM` | **採用**。アラーム時計アプリの本体機能向け権限で、Android 12〜14 でもユーザー操作なしに exact alarm が使える |
-| `SCHEDULE_EXACT_ALARM` | **不採用**。Android 13+ では新規インストール時に既定で拒否され、設定画面でユーザーが許可する必要があるため。コード側は `canScheduleExactAlarms()` を確認し、万一 false の場合は `setAndAllowWhileIdle` へフォールバック＋設定画面への導線バナーを出す |
+| `SCHEDULE_EXACT_ALARM` | **Android 12 (API 31/32) 限定で宣言** (`maxSdkVersion="32"`)。`USE_EXACT_ALARM` は API 33 以降にしか存在しないため、12 ではこちらで exact alarm を使う (12 では既定で許可)。13+ では既定で拒否されるため使わない。コード側は `canScheduleExactAlarms()` を確認し、万一 false の場合は `setAndAllowWhileIdle` へフォールバック＋設定画面への導線バナーを出す |
 | `USE_FULL_SCREEN_INTENT` | 鳴動画面の表示用。Android 14 ではアラーム/通話系アプリ以外は既定で無効化される点に注意 (本アプリはアラーム用途のため対象カテゴリ) |
 | `POST_NOTIFICATIONS` | Android 13+ で実行時許可をリクエスト |
 | `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` | 鳴動中サービス用。Android 14 の FGS タイプ申告 (specialUse + subtype プロパティ) に対応済み |
@@ -74,12 +76,21 @@ DB ライブラリは過剰と判断し、DataStore Preferences に JSON で保�
 > Google Play に公開する場合は `USE_EXACT_ALARM` の用途申告 (アラームアプリであること) が
 > 必要です。個人利用・サイドロードでは問題ありません。
 
+## 確実に鳴らすための設計
+
+- 登録は `AlarmManager.setAlarmClock()` を使用。Doze 中でも定刻に発火し、ステータスバーに次回アラームが表示される
+- 鳴動サービスは起動直後に仮通知で `startForeground` し、DB 読み込みの遅延で FGS 起動制限に引っかからないようにしている
+- 音源は「指定音 → 内蔵チャイム → 端末デフォルト」の順に試し、インポート音源の破損や端末にアラーム音がない場合でも無音にならない
+- 単発アラームのスヌーズは、本体が OFF になった後も鳴る (ユーザーが OFF/削除した場合はスヌーズも解除)
+- 通知からの停止・10分の自動停止時は鳴動画面も自動で閉じる
+
 ## ビルド方法
 
 ### Android Studio
 そのままプロジェクトを開けばビルドできます (Gradle 8.9 / JDK 17 を使用)。
 
 ### コマンドライン
+Windows では `gradlew.bat`、macOS/Linux では `./gradlew` を使います。
 ```bash
 ./gradlew assembleDebug        # デバッグ APK: app/build/outputs/apk/debug/app-debug.apk
 ./gradlew testDebugUnitTest    # 単体テスト (NextAlarmCalculator)

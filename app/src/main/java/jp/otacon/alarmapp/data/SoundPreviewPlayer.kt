@@ -46,27 +46,34 @@ object SoundPreviewPlayer {
             return
         }
         stop()
-        player = MediaPlayer().apply {
-            setAudioAttributes(
+        val mp = MediaPlayer()
+        try {
+            mp.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build()
             )
-            setDataSource(context, uri)
-            isLooping = false
-            setOnCompletionListener {
+            mp.setDataSource(context, uri)
+            mp.isLooping = false
+            mp.setOnCompletionListener {
                 stop()
                 onStopped()
             }
-            setOnErrorListener { _, _, _ ->
+            mp.setOnErrorListener { _, _, _ ->
                 stop()
                 onStopped()
                 true
             }
-            prepare()
-            start()
+            mp.prepare()
+            mp.start()
+        } catch (e: Exception) {
+            // 壊れたファイル等で再生できない場合はクラッシュさせず停止扱いにする
+            mp.release()
+            onStopped()
+            return
         }
+        player = mp
         playingKey = key
     }
 

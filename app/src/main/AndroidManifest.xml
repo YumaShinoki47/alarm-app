@@ -6,6 +6,10 @@
          SCHEDULE_EXACT_ALARM は Android 13+ で既定で拒否され設定画面での許可が必要になるため、
          アラーム時計アプリの正規の権限である USE_EXACT_ALARM を選択している。 -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- USE_EXACT_ALARM は API 33+ のみ。Android 12 (API 31/32) では SCHEDULE_EXACT_ALARM が既定で許可される -->
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />

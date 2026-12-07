@@ -11,7 +11,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-private val Context.dataStore by preferencesDataStore(name = "alarm_store")
+/** アプリ共通の DataStore (アラーム・音源・設定) */
+internal val Context.dataStore by preferencesDataStore(name = "alarm_store")
 
 /**
  * アラームとインポート音源の永続化。

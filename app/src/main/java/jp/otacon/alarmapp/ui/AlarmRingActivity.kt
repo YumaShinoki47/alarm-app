@@ -1,11 +1,15 @@
 package jp.otacon.alarmapp.ui
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +17,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -27,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import jp.otacon.alarmapp.data.Alarm
 import jp.otacon.alarmapp.data.AlarmRepository
@@ -40,6 +47,7 @@ class AlarmRingActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -51,6 +59,12 @@ class AlarmRingActivity : ComponentActivity() {
             )
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // 画面消灯中 (onStop 後) でも終了通知を受けられるよう onCreate〜onDestroy で登録する
+        ContextCompat.registerReceiver(
+            this, finishedReceiver,
+            IntentFilter(AlarmRingService.ACTION_RING_FINISHED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
         val alarmId = intent.getLongExtra(EXTRA_ALARM_ID, -1L)
         val snoozeCount = intent.getIntExtra(EXTRA_SNOOZE_COUNT, 0)
@@ -67,27 +81,39 @@ class AlarmRingActivity : ComponentActivity() {
                     RingContent(
                         alarm = alarm,
                         snoozeCount = snoozeCount,
-                        onSnooze = {
-                            ContextCompat.startForegroundService(
-                                this@AlarmRingActivity,
-                                Intent(this@AlarmRingActivity, AlarmRingService::class.java).apply {
-                                    action = AlarmRingService.ACTION_SNOOZE
-                                }
-                            )
-                            finish()
-                        },
-                        onDismiss = {
-                            ContextCompat.startForegroundService(
-                                this@AlarmRingActivity,
-                                Intent(this@AlarmRingActivity, AlarmRingService::class.java).apply {
-                                    action = AlarmRingService.ACTION_DISMISS
-                                }
-                            )
-                            finish()
-                        }
+                        onSnooze = { sendToService(AlarmRingService.ACTION_SNOOZE) },
+                        onDismiss = { sendToService(AlarmRingService.ACTION_DISMISS) }
                     )
                 }
             }
+        }
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(finishedReceiver)
+        super.onDestroy()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // 鳴動中に別のアラームが鳴った場合は表示内容を差し替える
+        setIntent(intent)
+        recreate()
+    }
+
+    /** 鳴動画面はフォアグラウンドにあるので通常の startService で操作を送れる
+     *  (startForegroundService だと、サービス側で startForeground しない操作でクラッシュし得る) */
+    private fun sendToService(action: String) {
+        runCatching {
+            startService(Intent(this, AlarmRingService::class.java).setAction(action))
+        }
+        finish()
+    }
+
+    /** 通知からの停止や自動停止でサービスが終わったら画面も閉じる */
+    private val finishedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            finish()
         }
     }
 
@@ -105,26 +131,33 @@ private fun RingContent(
     onDismiss: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(32.dp),
+        modifier = Modifier.fillMaxSize().systemBarsPadding().padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            alarm?.let { "%02d:%02d".format(it.hour, it.minute) } ?: "--:--",
-            style = MaterialTheme.typography.displayLarge
+            alarm?.let { AlarmFormat.time(it.hour, it.minute) } ?: "--:--",
+            fontSize = 88.sp,
+            lineHeight = 96.sp
         )
         if (!alarm?.label.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(alarm!!.label, style = MaterialTheme.typography.titleLarge)
         }
         Spacer(modifier = Modifier.height(48.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        // 寝ぼけていても押しやすいよう大きめのボタンを縦に並べる
+        Column(
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Button(onClick = onDismiss, modifier = Modifier.width(240.dp).height(60.dp)) {
+                Text("停止", fontSize = 20.sp)
+            }
             if (alarm != null && snoozeCount < alarm.snoozeMaxCount) {
-                OutlinedButton(onClick = onSnooze) {
-                    Text("スヌーズ (${alarm.snoozeIntervalMinutes}分)")
+                OutlinedButton(onClick = onSnooze, modifier = Modifier.width(240.dp).height(60.dp)) {
+                    Text("スヌーズ (${alarm.snoozeIntervalMinutes}分)", fontSize = 18.sp)
                 }
             }
-            Button(onClick = onDismiss) { Text("停止") }
         }
     }
 }
