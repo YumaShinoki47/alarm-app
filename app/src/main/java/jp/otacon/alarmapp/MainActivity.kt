@@ -1,6 +1,7 @@
 package jp.otacon.alarmapp
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -55,6 +56,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Android 14+ では USE_FULL_SCREEN_INTENT が既定で付与されない場合があるため確認する */
+    private fun canUseFullScreenIntent(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+            getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+
+    private fun openFullScreenIntentSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching {
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                )
+            }
+        }
+    }
+
     @Composable
     private fun AlarmAppRoot() {
         val vm: MainViewModel = viewModel()
@@ -90,6 +108,17 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             }) { Text("設定を開く") }
+                        }
+                    }
+                }
+                if (!canUseFullScreenIntent()) {
+                    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                "全画面通知が許可されていません。ロック中に鳴動画面が表示されず、通知だけになる場合があります。",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Button(onClick = { openFullScreenIntentSettings() }) { Text("設定を開く") }
                         }
                     }
                 }

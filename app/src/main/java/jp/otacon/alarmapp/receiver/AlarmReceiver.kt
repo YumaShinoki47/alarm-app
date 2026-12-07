@@ -26,7 +26,9 @@ class AlarmReceiver : BroadcastReceiver() {
             try {
                 val repo = AlarmRepository(context.applicationContext)
                 val alarm = repo.getAlarm(alarmId) ?: return@launch
-                if (!alarm.enabled) return@launch
+                // 単発アラームは初回鳴動時に enabled=false になるため、スヌーズ分は enabled を見ない。
+                // (ユーザーが OFF/削除した場合は AlarmScheduler.cancel でスヌーズも解除される)
+                if (!alarm.enabled && !isSnooze) return@launch
 
                 val serviceIntent = Intent(context, AlarmRingService::class.java).apply {
                     putExtra(AlarmRingService.EXTRA_ALARM_ID, alarmId)
