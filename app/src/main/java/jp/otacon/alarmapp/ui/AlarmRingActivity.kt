@@ -27,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import jp.otacon.alarmapp.data.Alarm
 import jp.otacon.alarmapp.data.AlarmRepository
 import jp.otacon.alarmapp.service.AlarmRingService
@@ -68,26 +67,33 @@ class AlarmRingActivity : ComponentActivity() {
                         alarm = alarm,
                         snoozeCount = snoozeCount,
                         onSnooze = {
-                            ContextCompat.startForegroundService(
-                                this@AlarmRingActivity,
-                                Intent(this@AlarmRingActivity, AlarmRingService::class.java).apply {
-                                    action = AlarmRingService.ACTION_SNOOZE
-                                }
-                            )
+                            sendToService(AlarmRingService.ACTION_SNOOZE, alarmId, snoozeCount)
                             finish()
                         },
                         onDismiss = {
-                            ContextCompat.startForegroundService(
-                                this@AlarmRingActivity,
-                                Intent(this@AlarmRingActivity, AlarmRingService::class.java).apply {
-                                    action = AlarmRingService.ACTION_DISMISS
-                                }
-                            )
+                            sendToService(AlarmRingService.ACTION_DISMISS, alarmId, snoozeCount)
                             finish()
                         }
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * 画面表示中 (フォアグラウンド) なので通常の startService で送る。
+     * startForegroundService だと、サービスが既に終了していた場合 (10分タイムアウト後など)
+     * startForeground が呼ばれずクラッシュするため使わない。
+     */
+    private fun sendToService(action: String, alarmId: Long, snoozeCount: Int) {
+        runCatching {
+            startService(
+                Intent(this, AlarmRingService::class.java).apply {
+                    this.action = action
+                    putExtra(AlarmRingService.EXTRA_ALARM_ID, alarmId)
+                    putExtra(AlarmRingService.EXTRA_SNOOZE_COUNT, snoozeCount)
+                }
+            )
         }
     }
 
