@@ -1,0 +1,103 @@
+# Otacon Alarm
+
+Kotlin + Jetpack Compose (Material 3) で作った Android 目覚ましアプリです。
+「普通の目覚まし＋α」をコンセプトに、曜日繰り返し・柔軟なスヌーズ・音量フェードイン・
+アラーム音のカスタマイズ (mp3 インポート対応) を備えています。
+
+- パッケージ名: `jp.otacon.alarmapp`
+- minSdk 26 (Android 8.0) / targetSdk 34 (Android 14) / compileSdk 34
+- 言語: Kotlin 2.0.20, AGP 8.5.2, Gradle 8.9
+
+## 機能
+
+- **複数アラーム登録**: 時刻・ラベル・有効/無効トグル。一覧には次回鳴動日時も表示
+- **曜日繰り返し**: 月〜日の任意の組み合わせ。空 = 単発 (鳴ったら自動で OFF)
+- **スヌーズ**: 間隔 (1/5/10/15/20/30分) と最大回数 (なし/1/3/5/10回) をアラームごとに設定
+- **音量フェードイン**: OFF / 10秒 / 30秒 / 60秒 / 120秒 から選択
+- **アラーム音の選択**:
+  - 端末のデフォルトアラーム音
+  - 内蔵音 (やさしいチャイム、`res/raw/builtin_chime.wav`)
+  - **端末からインポートした mp3 ファイル**
+- **mp3 インポート**:
+  - ファイルピッカー (`ActivityResultContracts.OpenDocument`、`audio/mpeg` / `audio/*`) で選択
+  - 選択したファイルは**アプリ内部ストレージ (`filesDir/sounds/`) へコピーして永続化**する。
+    content:// URI の読み取り権限は失効し得るため、URI 参照ではなくコピーを基本とし、
+    「権限切れで鳴らない」問題を回避している
+  - 編集画面の音選択リストで試聴 (プレビュー再生) が可能
+  - インポート音源は一覧から削除可能。削除した音を使っていたアラームは自動でデフォルト音に戻る
+- **鳴動中画面**: フルスクリーンインテントでロック画面上にも表示し、停止 / スヌーズ操作が可能
+- **再起動後も復元**: `BOOT_COMPLETED` (＋アプリ更新・時刻/タイムゾーン変更) で有効なアラームをすべて再登録
+
+## アーキテクチャ概要
+
+```
+app/src/main/java/jp/otacon/alarmapp/
+├── MainActivity.kt            # 一覧/編集のホスト + 権限まわりのバナー
+├── data/
+│   ├── Alarm.kt               # Alarm / ImportedSound モデル
+│   ├── AlarmRepository.kt     # DataStore Preferences に JSON で永続化
+│   ├── SoundImporter.kt       # 選択ファイルを内部ストレージへコピー
+│   └── SoundPreviewPlayer.kt  # 試聴再生 + 音源 URI 解決
+├── scheduling/
+│   ├── NextAlarmCalculator.kt # 次回鳴動時刻の計算 (純粋ロジック・単体テスト対象)
+│   └── AlarmScheduler.kt      # AlarmManager への登録/解除
+├── receiver/
+│   ├── AlarmReceiver.kt       # 発火を受けて鳴動サービス起動 + 次回再登録
+│   └── BootReceiver.kt        # 再起動後の再登録
+├── service/
+│   └── AlarmRingService.kt    # 鳴動 FGS (再生・フェードイン・バイブ・スヌーズ)
+└── ui/
+    ├── AlarmListScreen.kt
+    ├── AlarmEditScreen.kt     # 時刻/曜日/スヌーズ/音 (インポート・試聴・削除)
+    ├── AlarmRingActivity.kt   # 鳴動中画面
+    └── MainViewModel.kt
+```
+
+### 永続化に DataStore を選んだ理由
+
+アラームは最大でも数十件程度で、リレーションも検索も不要なため、Room のような
+DB ライブラリは過剰と判断し、DataStore Preferences に JSON で保存する軽量な構成にした。
+モデルが複雑化したら Room への移行を検討する。
+
+## 権限まわりの注意
+
+| 権限 | 用途 / 扱い |
+|---|---|
+| `USE_EXACT_ALARM` | **採用**。アラーム時計アプリの本体機能向け権限で、Android 12〜14 でもユーザー操作なしに exact alarm が使える |
+| `SCHEDULE_EXACT_ALARM` | **不採用**。Android 13+ では新規インストール時に既定で拒否され、設定画面でユーザーが許可する必要があるため。コード側は `canScheduleExactAlarms()` を確認し、万一 false の場合は `setAndAllowWhileIdle` へフォールバック＋設定画面への導線バナーを出す |
+| `USE_FULL_SCREEN_INTENT` | 鳴動画面の表示用。Android 14 ではアラーム/通話系アプリ以外は既定で無効化される点に注意 (本アプリはアラーム用途のため対象カテゴリ) |
+| `POST_NOTIFICATIONS` | Android 13+ で実行時許可をリクエスト |
+| `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` | 鳴動中サービス用。Android 14 の FGS タイプ申告 (specialUse + subtype プロパティ) に対応済み |
+| `RECEIVE_BOOT_COMPLETED` | 再起動後のアラーム復元用 |
+| `VIBRATE` / `WAKE_LOCK` | 鳴動時のバイブレーション / CPU 起動維持 |
+
+> Google Play に公開する場合は `USE_EXACT_ALARM` の用途申告 (アラームアプリであること) が
+> 必要です。個人利用・サイドロードでは問題ありません。
+
+## ビルド方法
+
+### Android Studio
+そのままプロジェクトを開けばビルドできます (Gradle 8.9 / JDK 17 を使用)。
+
+### コマンドライン
+```bash
+./gradlew assembleDebug        # デバッグ APK: app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest    # 単体テスト (NextAlarmCalculator)
+```
+
+JDK 17 と Android SDK (platform 34 / build-tools 34.0.0) が必要です。
+`local.properties` の `sdk.dir` は各自の環境に合わせてください (このリポジトリには含まれません)。
+
+## テスト
+
+`NextAlarmCalculator` の単体テスト (`app/src/test/.../NextAlarmCalculatorTest.kt`) で、
+単発 (当日/翌日)、繰り返し (次の該当曜日・翌週回り)、無効時は null、を検証しています。
+
+## 既知の制約・残課題
+
+- 鳴動の最大継続時間は10分で自動停止 (鳴りっぱなし防止)
+- 鳴動中画面の表示はフルスクリーンインテント経由。端末設定で通知が無効化されていると
+  画面が出ず音だけになる場合がある
+- アラーム音量は端末の「アラーム音量」に追従する (アプリ内音量設定は未実装)
+- インポート可能な形式はファイルピッカーで選べる音声全般 (想定は mp3)。
+  形式チェックや容量制限は未実装
