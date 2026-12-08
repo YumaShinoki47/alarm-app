@@ -28,6 +28,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { settings.setThemeColor(argb) }
     }
 
+    val quizEnabled: StateFlow<Boolean> = settings.quizEnabledFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val quizRequired: StateFlow<Int> = settings.quizRequiredFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsRepository.DEFAULT_QUIZ_REQUIRED)
+
+    fun setQuizEnabled(enabled: Boolean) {
+        viewModelScope.launch { settings.setQuizEnabled(enabled) }
+    }
+
+    fun setQuizRequired(count: Int) {
+        viewModelScope.launch { settings.setQuizRequired(count) }
+    }
+
     val alarms: StateFlow<List<Alarm>> = repo.alarmsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 

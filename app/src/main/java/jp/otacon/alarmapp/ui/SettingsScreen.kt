@@ -3,6 +3,9 @@ package jp.otacon.alarmapp.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +32,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,13 +47,22 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import jp.otacon.alarmapp.data.SettingsRepository
 import jp.otacon.alarmapp.ui.theme.THEME_COLOR_OPTIONS
 import jp.otacon.alarmapp.ui.theme.themeColorName
 
 @Composable
-fun SettingsScreen(viewModel: MainViewModel, onBack: () -> Unit) {
+fun SettingsScreen(
+    viewModel: MainViewModel,
+    overlayGranted: Boolean,
+    onRequestOverlay: () -> Unit,
+    onBack: () -> Unit
+) {
     val themeColor by viewModel.themeColor.collectAsState()
+    val quizEnabled by viewModel.quizEnabled.collectAsState()
+    val quizRequired by viewModel.quizRequired.collectAsState()
     var showPalette by remember { mutableStateOf(false) }
+    var showQuizRequired by remember { mutableStateOf(false) }
 
     BackHandler(onBack = onBack)
 
@@ -58,6 +71,7 @@ fun SettingsScreen(viewModel: MainViewModel, onBack: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
         ) {
             Row(
@@ -84,7 +98,86 @@ fun SettingsScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                 )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            // 端末使用中でもアラームを全画面で出すための許可 (「他のアプリの上に重ねて表示」)
+            SettingRow(title = "全画面表示の許可", onClick = onRequestOverlay) {
+                if (overlayGranted) {
+                    SettingValueText("許可済み")
+                } else {
+                    SettingValueText("未許可 ＞", color = MaterialTheme.colorScheme.error)
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text(
+                "許可すると、スマホを使用中にアラームが鳴っても通知ではなく全画面で表示します。" +
+                    "（ロック中は許可がなくても全画面で表示されます）",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+
+            // ---- 解除クイズ ----
+            Text(
+                "アラームの解除",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 12.dp, top = 24.dp, bottom = 4.dp)
+            )
+            SettingRow(title = "クイズに正解して停止", onClick = { viewModel.setQuizEnabled(!quizEnabled) }) {
+                GreenSwitch(checked = quizEnabled, onCheckedChange = { viewModel.setQuizEnabled(it) })
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            SettingRow(
+                title = "必要な正解数",
+                onClick = { if (quizEnabled) showQuizRequired = true }
+            ) {
+                SettingValueText(
+                    "${quizRequired}問",
+                    color = if (quizEnabled) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.outline
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text(
+                "ONにすると、アラームを止めるにはメタルギアシリーズのクイズ (4択・全30問からランダム) に" +
+                    "決められた数だけ正解する必要があります。間違えても次の問題に進めます。" +
+                    "スヌーズはクイズなしでできます。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
         }
+    }
+
+    if (showQuizRequired) {
+        AlertDialog(
+            onDismissRequest = { showQuizRequired = false },
+            title = { Text("必要な正解数") },
+            text = {
+                Column {
+                    SettingsRepository.QUIZ_REQUIRED_OPTIONS.forEach { n ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.setQuizRequired(n)
+                                    showQuizRequired = false
+                                }
+                        ) {
+                            RadioButton(
+                                selected = quizRequired == n,
+                                onClick = {
+                                    viewModel.setQuizRequired(n)
+                                    showQuizRequired = false
+                                }
+                            )
+                            Text("${n}問", style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showQuizRequired = false }) { Text("閉じる") } }
+        )
     }
 
     if (showPalette) {

@@ -44,7 +44,9 @@ class AlarmScheduler(private val context: Context) {
         val pi = pendingIntent(alarmId, snoozeCount, isSnooze)
         try {
             if (canScheduleExact()) {
-                // setAlarmClock は目覚まし用途向け: Doze 中でも確実に発火し、ステータスバーに時計アイコンが出る
+                // setAlarmClock は目覚まし用途向け: Doze 中でも確実に発火し、ステータスバーに時計アイコンが出る。
+                // operation に画面 (Activity) を直接指定する方式は、バックグラウンドからの画面起動制限で
+                // ブロックされ鳴らなくなるため使わない。鳴動画面は鳴動サービスから開く (AlarmRingService 参照)
                 val showIntent = PendingIntent.getActivity(
                     context, 0,
                     Intent(context, MainActivity::class.java)

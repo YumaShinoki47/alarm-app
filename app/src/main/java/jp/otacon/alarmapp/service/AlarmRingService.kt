@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.PixelFormat
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
@@ -18,11 +19,16 @@ import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import android.util.Log
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import jp.otacon.alarmapp.R
 import jp.otacon.alarmapp.data.Alarm
 import jp.otacon.alarmapp.data.AlarmRepository
+import jp.otacon.alarmapp.data.SettingsRepository
 import jp.otacon.alarmapp.data.SoundPreviewPlayer
 import jp.otacon.alarmapp.scheduling.AlarmScheduler
 import jp.otacon.alarmapp.ui.AlarmRingActivity
@@ -30,6 +36,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -48,6 +55,14 @@ class AlarmRingService : Service() {
     private var timeoutRunnable: Runnable? = null
 
     private var currentAlarm: Alarm? = null
+    /** 鳴動の準備中 (アラーム読み込み中) か */
+    private var loading = false
+    /** 鳴動画面が表示済みか (表示済みなら通知は控えめにする) */
+    private var screenShown = false
+    /** クイズ解除が ON か (ON なら通知に「停止」を出さない) */
+    private var quizEnabled = false
+    /** 鳴動画面を開くために一瞬だけ出す重ね表示ウィンドウ */
+    private var overlayView: View? = null
     private var currentSnoozeCount: Int = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -62,6 +77,10 @@ class AlarmRingService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_SCREEN_SHOWN -> {
+                handleScreenShown()
+                return START_NOT_STICKY
+            }
         }
         val alarmId = intent?.getLongExtra(EXTRA_ALARM_ID, -1L) ?: -1L
         currentSnoozeCount = intent?.getIntExtra(EXTRA_SNOOZE_COUNT, 0) ?: 0
@@ -70,6 +89,8 @@ class AlarmRingService : Service() {
             return START_NOT_STICKY
         }
         // FGS は起動から数秒以内に startForeground が必要なため、DB 読み込み前に仮通知で昇格しておく
+        loading = true
+        screenShown = false
         goForeground(buildPlaceholderNotification())
         scope.launch {
             val repo = AlarmRepository(applicationContext)
@@ -79,11 +100,14 @@ class AlarmRingService : Service() {
                 return@launch
             }
             val sounds = repo.getSounds()
+            quizEnabled = SettingsRepository(applicationContext).quizEnabledFlow.first()
             val primaryUri = SoundPreviewPlayer.uriFor(applicationContext, alarm, sounds)
             handler.post {
                 currentAlarm = alarm
-                goForeground(buildNotification(alarm))
+                loading = false
+                goForeground(buildNotification(alarm, headsUp = !screenShown))
                 startRinging(alarm, primaryUri)
+                openRingScreen(alarm)
             }
         }
         return START_NOT_STICKY
@@ -105,6 +129,32 @@ class AlarmRingService : Service() {
                 enableVibration(false)
             }
         )
+        // 鳴動画面が表示されている間の控えめな通知 (ポップアップで画面を覆わない)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_QUIET_ID, "アラーム (鳴動画面の表示中)", NotificationManager.IMPORTANCE_LOW).apply {
+                setSound(null, null)
+                enableVibration(false)
+            }
+        )
+    }
+
+    /**
+     * 鳴動画面が表示された。通知のポップアップ (ヘッドアップ) が画面に重なって出続けるのを避けるため、
+     * 控えめな通知に差し替える (通知シェードには残り、停止・スヌーズはそこからも操作できる)
+     */
+    private fun handleScreenShown() {
+        val alarm = currentAlarm
+        when {
+            alarm != null -> {
+                screenShown = true
+                getSystemService(NotificationManager::class.java)
+                    .notify(NOTIFICATION_ID, buildNotification(alarm, headsUp = false))
+            }
+            // 鳴動の準備中なら、準備完了時に控えめな通知で出す
+            loading -> screenShown = true
+            // 鳴動していない (古い鳴動画面が残っていた等) なら終了し、画面も閉じてもらう
+            else -> stopSelf()
+        }
     }
 
     private fun buildPlaceholderNotification(): Notification {
@@ -118,15 +168,11 @@ class AlarmRingService : Service() {
             .build()
     }
 
-    private fun buildNotification(alarm: Alarm): Notification {
+    private fun buildNotification(alarm: Alarm, headsUp: Boolean): Notification {
         ensureChannel()
         val fullScreenIntent = PendingIntent.getActivity(
             this, alarm.id.toInt(),
-            Intent(this, AlarmRingActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                putExtra(AlarmRingActivity.EXTRA_ALARM_ID, alarm.id)
-                putExtra(AlarmRingActivity.EXTRA_SNOOZE_COUNT, currentSnoozeCount)
-            },
+            AlarmRingActivity.intent(this, alarm.id, currentSnoozeCount),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val snoozePi = PendingIntent.getService(
@@ -140,16 +186,19 @@ class AlarmRingService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val timeText = "%02d:%02d".format(alarm.hour, alarm.minute)
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, if (headsUp) CHANNEL_ID else CHANNEL_QUIET_ID)
             .setSmallIcon(R.drawable.ic_stat_alarm)
             .setContentTitle(if (alarm.label.isBlank()) "アラーム" else alarm.label)
             .setContentText(timeText)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(if (headsUp) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setFullScreenIntent(fullScreenIntent, true)
             .setContentIntent(fullScreenIntent)
+            .setOnlyAlertOnce(true)
+        if (headsUp) builder.setFullScreenIntent(fullScreenIntent, true)
+        builder
             .setOngoing(true)
-            .addAction(0, "停止", dismissPi)
+        // クイズ解除が ON のときは通知から止められないようにする (鳴動画面でクイズに正解して止める)
+        if (!quizEnabled) builder.addAction(0, "停止", dismissPi)
         if (currentSnoozeCount < alarm.snoozeMaxCount) {
             builder.addAction(0, "スヌーズ (${alarm.snoozeIntervalMinutes}分)", snoozePi)
         }
@@ -238,7 +287,50 @@ class AlarmRingService : Service() {
         vibrator = null
     }
 
+    /**
+     * 鳴動画面を全画面で開く。
+     * 全画面通知 (FullScreenIntent) は端末の使用中だと通知 (ヘッドアップ) 表示になり、
+     * またバックグラウンドからの画面起動は原則禁止されている。
+     * 「他のアプリの上に重ねて表示」が許可されていれば、重ね表示のウィンドウを出している間は
+     * 画面起動が許可されるため、見えない極小のウィンドウを一瞬出してから鳴動画面を開く。
+     * 許可がなければ何もしない (全画面通知での表示になる)。
+     */
+    private fun openRingScreen(alarm: Alarm) {
+        if (!Settings.canDrawOverlays(this)) return
+        val wm = getSystemService(WindowManager::class.java)
+        val view = View(this)
+        val params = WindowManager.LayoutParams(
+            1, 1,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        try {
+            wm.addView(view, params)
+        } catch (e: Exception) {
+            Log.w(TAG, "重ね表示ウィンドウを出せませんでした (全画面通知で表示します)", e)
+            return
+        }
+        overlayView = view
+        // ウィンドウが実際に表示されてから起動する (表示前だと起動が許可されない)
+        handler.postDelayed({
+            runCatching { startActivity(AlarmRingActivity.intent(this, alarm.id, currentSnoozeCount)) }
+                .onFailure { Log.w(TAG, "鳴動画面を開けませんでした", it) }
+            handler.postDelayed({ removeOverlay() }, 1_500)
+        }, 300)
+    }
+
+    private fun removeOverlay() {
+        overlayView?.let { v ->
+            runCatching { getSystemService(WindowManager::class.java).removeView(v) }
+        }
+        overlayView = null
+    }
+
     override fun onDestroy() {
+        removeOverlay()
         stopPlayer()
         scope.cancel()
         // 鳴動画面が開いていれば閉じてもらう (通知からの停止・自動停止時など)
@@ -252,8 +344,11 @@ class AlarmRingService : Service() {
         const val ACTION_SNOOZE = "jp.otacon.alarmapp.action.SNOOZE"
         const val ACTION_DISMISS = "jp.otacon.alarmapp.action.DISMISS"
         const val ACTION_RING_FINISHED = "jp.otacon.alarmapp.action.RING_FINISHED"
+        /** 鳴動画面が表示されたことを鳴動サービスへ知らせる */
+        const val ACTION_SCREEN_SHOWN = "jp.otacon.alarmapp.action.SCREEN_SHOWN"
         private const val TAG = "AlarmRingService"
         private const val CHANNEL_ID = "alarm_ringing"
+        private const val CHANNEL_QUIET_ID = "alarm_ringing_quiet"
         private const val NOTIFICATION_ID = 1001
         private const val MAX_RING_MILLIS = 10 * 60_000L
     }

@@ -3,10 +3,6 @@ package jp.otacon.alarmapp.receiver
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import androidx.core.content.ContextCompat
-import jp.otacon.alarmapp.data.AlarmRepository
-import jp.otacon.alarmapp.scheduling.AlarmScheduler
-import jp.otacon.alarmapp.service.AlarmRingService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -24,30 +20,7 @@ class AlarmReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val repo = AlarmRepository(context.applicationContext)
-                val alarm = repo.getAlarm(alarmId) ?: return@launch
-                // 単発アラームは鳴動時に OFF になるため、スヌーズ分は enabled を問わず鳴らす
-                // (ユーザーが明示的に OFF/削除した場合は AlarmScheduler.cancel でスヌーズも解除済み)
-                if (!alarm.enabled && !isSnooze) return@launch
-
-                val serviceIntent = Intent(context, AlarmRingService::class.java).apply {
-                    putExtra(AlarmRingService.EXTRA_ALARM_ID, alarmId)
-                    putExtra(AlarmRingService.EXTRA_SNOOZE_COUNT, snoozeCount)
-                }
-                ContextCompat.startForegroundService(context, serviceIntent)
-
-                val scheduler = AlarmScheduler(context.applicationContext)
-                if (!isSnooze) {
-                    if (alarm.isRepeating) {
-                        // 繰り返し: 次の曜日分を再登録
-                        scheduler.schedule(alarm)
-                    } else {
-                        // 単発: 鳴ったら自動で OFF。時刻変更等の再登録と競合して
-                        // 残った登録があれば解除する (ステータスバーの時計表示も消える)
-                        repo.setEnabled(alarmId, false)
-                        scheduler.cancelRegular(alarmId)
-                    }
-                }
+                AlarmFiring.fire(context, alarmId, snoozeCount, isSnooze)
             } finally {
                 pending.finish()
             }

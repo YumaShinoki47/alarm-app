@@ -41,6 +41,22 @@ class MainActivity : ComponentActivity() {
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    /** 「他のアプリの上に重ねて表示」の許可 (端末使用中でもアラームを全画面で出すのに必要)。設定から戻るたびに確認し直す */
+    private var overlayGranted by mutableStateOf(true)
+
+    override fun onResume() {
+        super.onResume()
+        overlayGranted = Settings.canDrawOverlays(this)
+    }
+
+    private fun openOverlaySettings() {
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+            )
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -60,6 +76,20 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun WarningBanner(text: String, buttonText: String, onClick: () -> Unit) {
+        Surface(
+            color = MaterialTheme.colorScheme.errorContainer,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(text, style = MaterialTheme.typography.bodyMedium)
+                Button(onClick = onClick) { Text(buttonText) }
+            }
+        }
+    }
+
+    @Composable
     private fun AlarmAppRoot() {
         val vm: MainViewModel = viewModel()
         var editing by remember { mutableStateOf<Alarm?>(null) }
@@ -67,7 +97,12 @@ class MainActivity : ComponentActivity() {
         var showSettings by remember { mutableStateOf(false) }
 
         if (showSettings) {
-            SettingsScreen(viewModel = vm, onBack = { showSettings = false })
+            SettingsScreen(
+                viewModel = vm,
+                overlayGranted = overlayGranted,
+                onRequestOverlay = { openOverlaySettings() },
+                onBack = { showSettings = false }
+            )
         } else if (showEdit) {
             AlarmEditScreen(
                 initial = editing,
@@ -93,27 +128,27 @@ class MainActivity : ComponentActivity() {
                 onOpenSettings = { showSettings = true },
                 banner = {
                     if (!vm.canScheduleExact()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Text(
-                                    "正確なアラームの許可がありません。アラームが数分遅れる場合があります。",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                Button(onClick = {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                        startActivity(
-                                            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                                                data = Uri.parse("package:$packageName")
-                                            }
-                                        )
-                                    }
-                                }) { Text("設定を開く") }
+                        WarningBanner(
+                            text = "正確なアラームの許可がありません。アラームが数分遅れる場合があります。",
+                            buttonText = "設定を開く",
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    startActivity(
+                                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                            data = Uri.parse("package:$packageName")
+                                        }
+                                    )
+                                }
                             }
-                        }
+                        )
+                    }
+                    if (!overlayGranted) {
+                        WarningBanner(
+                            text = "スマホを使用中にアラームが鳴ったとき、全画面ではなく通知で表示されます。" +
+                                "全画面で表示するには「他のアプリの上に重ねて表示」を許可してください。",
+                            buttonText = "許可する",
+                            onClick = { openOverlaySettings() }
+                        )
                     }
                 }
             )
